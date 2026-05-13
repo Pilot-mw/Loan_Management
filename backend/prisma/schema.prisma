@@ -1,0 +1,437 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  SUPER_ADMIN
+  BRANCH_MANAGER
+  LOAN_OFFICER
+  ACCOUNTANT
+  COLLECTOR
+  CUSTOMER
+}
+
+enum LoanStatus {
+  PENDING
+  REVIEW
+  VERIFICATION
+  APPROVED
+  REJECTED
+  DISBURSED
+  ACTIVE
+  CLOSED
+  WRITTEN_OFF
+}
+
+enum PaymentStatus {
+  PENDING
+  COMPLETED
+  FAILED
+  REFUNDED
+}
+
+enum PaymentMethod {
+  AIRTEL_MONEY
+  TNM_MPAMBA
+  BANK_TRANSFER
+  CASH
+}
+
+enum RecoveryStage {
+  STAGE_1_30
+  STAGE_31_60
+  STAGE_61_90
+  LEGAL
+  WRITTEN_OFF
+}
+
+enum NotificationType {
+  EMAIL
+  SMS
+  PUSH
+}
+
+enum NotificationChannel {
+  LOAN_APPROVAL
+  PAYMENT_REMINDER
+  OVERDUE_NOTICE
+  COLLECTION
+  DISBURSEMENT
+  GENERAL
+}
+
+model User {
+  id           String    @id @default(uuid())
+  email        String    @unique
+  phone        String?
+  password     String
+  firstName    String
+  lastName     String
+  role         UserRole  @default(CUSTOMER)
+  isActive     Boolean   @default(true)
+  isMfaEnabled Boolean   @default(false)
+  mfaSecret    String?
+  lastLoginAt  DateTime?
+  lastLoginIp  String?
+  refreshToken String?
+  branchId     String?
+  branch       Branch?   @relation(fields: [branchId], references: [id])
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  managedBranch   Branch?           @relation("BranchManager")
+  assignedLoans    LoanApplication[] @relation("AssignedOfficer")
+  createdCustomers Customer[]        @relation("CreatedByUser")
+  auditLogs        AuditLog[]
+  notifications    Notification[]
+  loginHistory     LoginHistory[]
+  collections      Collection[]
+  receivedPayments Payment[]
+
+  @@map("users")
+}
+
+model LoginHistory {
+  id        String   @id @default(uuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id])
+  ip        String
+  device    String?
+  userAgent String?
+  success   Boolean  @default(true)
+  createdAt DateTime @default(now())
+
+  @@map("login_history")
+}
+
+model Branch {
+  id             String   @id @default(uuid())
+  branchCode     String   @unique @map("branch_code")
+  branchName     String   @unique @map("branch_name")
+  branchType     String?  @map("branch_type")
+  region         String?
+  address        String?
+  phone          String?
+  email          String?
+  managerId      String?  @unique @map("manager_id")
+  manager        User?    @relation("BranchManager", fields: [managerId], references: [id])
+  operatingHours String?  @map("operating_hours")
+  services       String?
+  status         String   @default("active")
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  users     User[]
+  customers Customer[]
+
+  @@map("branches")
+}
+
+model Customer {
+  id               String    @id @default(uuid())
+  customerNo       String    @unique
+  firstName        String
+  lastName         String
+  email            String?
+  phone            String
+  dateOfBirth      DateTime?
+  gender           String?
+  nationalId       String    @unique
+  nationality      String?
+  maritalStatus    String?
+  employmentStatus String?
+  employer         String?
+  employmentYears  Int?
+  businessName     String?
+  businessType     String?
+  annualIncome     Decimal?  @db.Decimal(12, 2)
+  creditScore      Int?      @default(0)
+  isKycVerified    Boolean   @default(false)
+  isBlacklisted    Boolean   @default(false)
+  branchId         String?
+  branch           Branch?   @relation(fields: [branchId], references: [id])
+  createdById      String
+  createdBy        User      @relation("CreatedByUser", fields: [createdById], references: [id])
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  addresses    CustomerAddress[]
+  documents    CustomerDocument[]
+  guarantors   Guarantor[]
+  loans        Loan[]
+  applications LoanApplication[]
+
+  @@map("customers")
+}
+
+model CustomerAddress {
+  id         String   @id @default(uuid())
+  customerId String
+  customer   Customer @relation(fields: [customerId], references: [id])
+  type       String   @default("HOME")
+  address    String
+  city       String?
+  district   String?
+  region     String?
+  isPrimary  Boolean  @default(false)
+  createdAt  DateTime @default(now())
+
+  @@map("customer_addresses")
+}
+
+model CustomerDocument {
+  id         String    @id @default(uuid())
+  customerId String
+  customer   Customer  @relation(fields: [customerId], references: [id])
+  type       String
+  fileName   String
+  filePath   String
+  mimeType   String?
+  fileSize   Int?
+  isVerified Boolean   @default(false)
+  verifiedAt DateTime?
+  verifiedBy String?
+  createdAt  DateTime  @default(now())
+
+  @@map("customer_documents")
+}
+
+model Guarantor {
+  id           String   @id @default(uuid())
+  customerId   String
+  customer     Customer @relation(fields: [customerId], references: [id])
+  firstName    String
+  lastName     String
+  phone        String
+  email        String?
+  nationalId   String
+  relationship String
+  occupation   String?
+  income       Decimal? @db.Decimal(12, 2)
+  isVerified   Boolean  @default(false)
+  createdAt    DateTime @default(now())
+
+  @@map("guarantors")
+}
+
+model LoanProduct {
+  id                 String   @id @default(uuid())
+  name               String   @unique
+  code               String   @unique
+  description        String?
+  minAmount          Decimal  @db.Decimal(12, 2)
+  maxAmount          Decimal  @db.Decimal(12, 2)
+  interestRate       Decimal  @db.Decimal(5, 2)
+  interestType       String   @default("FLAT")
+  processingFee      Decimal  @db.Decimal(5, 2)
+  penaltyRate        Decimal  @db.Decimal(5, 2)
+  minDuration        Int
+  maxDuration        Int
+  durationUnit       String   @default("MONTHS")
+  repaymentFrequency String   @default("MONTHLY")
+  requiresCollateral Boolean  @default(false)
+  requiresGuarantors Boolean  @default(false)
+  minGuarantors      Int      @default(0)
+  maxGuarantors      Int      @default(3)
+  isActive           Boolean  @default(true)
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  loanApplications LoanApplication[]
+
+  @@map("loan_products")
+}
+
+model LoanApplication {
+  id              String      @id @default(uuid())
+  applicationNo   String      @unique
+  customerId      String
+  customer        Customer    @relation(fields: [customerId], references: [id])
+  productId       String
+  product         LoanProduct @relation(fields: [productId], references: [id])
+  amount          Decimal     @db.Decimal(12, 2)
+  duration        Int
+  purpose         String?
+  status          LoanStatus  @default(PENDING)
+  assignedToId    String?
+  assignedTo      User?       @relation("AssignedOfficer", fields: [assignedToId], references: [id])
+  reviewedById    String?
+  reviewedAt      DateTime?
+  approvedById    String?
+  approvedAt      DateTime?
+  rejectionReason String?
+  notes           String?
+  submittedAt     DateTime    @default(now())
+  updatedAt       DateTime    @updatedAt
+
+  loan      Loan?
+  documents ApplicationDocument[]
+
+  @@map("loan_applications")
+}
+
+model ApplicationDocument {
+  id                String          @id @default(uuid())
+  loanApplicationId String
+  loanApplication   LoanApplication @relation(fields: [loanApplicationId], references: [id])
+  type              String
+  fileName          String
+  filePath          String
+  uploadedAt        DateTime        @default(now())
+
+  @@map("application_documents")
+}
+
+model Loan {
+  id               String          @id @default(uuid())
+  loanNo           String          @unique
+  applicationId    String          @unique
+  application      LoanApplication @relation(fields: [applicationId], references: [id])
+  customerId       String
+  customer         Customer        @relation(fields: [customerId], references: [id])
+  amount           Decimal         @db.Decimal(12, 2)
+  interestRate     Decimal         @db.Decimal(5, 2)
+  duration         Int
+  totalPayable     Decimal         @db.Decimal(12, 2)
+  monthlyPayment   Decimal         @db.Decimal(12, 2)
+  processingFee    Decimal         @db.Decimal(12, 2)
+  disbursedAt      DateTime?
+  disbursedById    String?
+  firstPaymentDate DateTime?
+  maturityDate     DateTime?
+  status           LoanStatus      @default(ACTIVE)
+  paidAmount       Decimal         @default(0) @db.Decimal(12, 2)
+  balance          Decimal         @db.Decimal(12, 2)
+  penaltyAmount    Decimal         @default(0) @db.Decimal(12, 2)
+  recoveryStage    RecoveryStage?
+  isOverdue        Boolean         @default(false)
+  overdueDays      Int             @default(0)
+  restructured     Boolean         @default(false)
+  restructuredAt   DateTime?
+  closedAt         DateTime?
+  createdAt        DateTime        @default(now())
+  updatedAt        DateTime        @updatedAt
+
+  schedules    LoanSchedule[]
+  payments     Payment[]
+  transactions Transaction[]
+  collections  Collection[]
+
+  @@map("loans")
+}
+
+model LoanSchedule {
+  id          String    @id @default(uuid())
+  loanId      String
+  loan        Loan      @relation(fields: [loanId], references: [id])
+  installment Int
+  dueDate     DateTime
+  amount      Decimal   @db.Decimal(12, 2)
+  principal   Decimal   @db.Decimal(12, 2)
+  interest    Decimal   @db.Decimal(12, 2)
+  balance     Decimal   @db.Decimal(12, 2)
+  isPaid      Boolean   @default(false)
+  paidAt      DateTime?
+  paidAmount  Decimal?  @db.Decimal(12, 2)
+  createdAt   DateTime  @default(now())
+
+  @@map("loan_schedules")
+}
+
+model Payment {
+  id           String        @id @default(uuid())
+  paymentNo    String        @unique
+  loanId       String
+  loan         Loan          @relation(fields: [loanId], references: [id])
+  amount       Decimal       @db.Decimal(12, 2)
+  principal    Decimal       @db.Decimal(12, 2)
+  interest     Decimal       @db.Decimal(12, 2)
+  penalty      Decimal       @default(0) @db.Decimal(12, 2)
+  method       PaymentMethod
+  reference    String?
+  status       PaymentStatus @default(COMPLETED)
+  receivedById String
+  receivedBy   User          @relation(fields: [receivedById], references: [id])
+  receivedAt   DateTime      @default(now())
+  notes        String?
+  createdAt    DateTime      @default(now())
+
+  @@map("payments")
+}
+
+model Transaction {
+  id        String   @id @default(uuid())
+  loanId    String
+  loan      Loan     @relation(fields: [loanId], references: [id])
+  type      String
+  amount    Decimal  @db.Decimal(12, 2)
+  reference String?
+  notes     String?
+  createdAt DateTime @default(now())
+
+  @@map("transactions")
+}
+
+model Notification {
+  id      String              @id @default(uuid())
+  userId  String
+  user    User                @relation(fields: [userId], references: [id])
+  type    NotificationType    @default(EMAIL)
+  channel NotificationChannel @default(GENERAL)
+  title   String
+  message String
+  isRead  Boolean             @default(false)
+  readAt  DateTime?
+  sentAt  DateTime            @default(now())
+
+  @@map("notifications")
+}
+
+model AuditLog {
+  id        String   @id @default(uuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id])
+  action    String
+  entity    String
+  entityId  String?
+  details   Json?
+  ip        String?
+  userAgent String?
+  createdAt DateTime @default(now())
+
+  @@map("audit_logs")
+}
+
+model Collection {
+  id          String        @id @default(uuid())
+  loanId      String
+  loan        Loan          @relation(fields: [loanId], references: [id])
+  collectorId String
+  collector   User          @relation(fields: [collectorId], references: [id])
+  amount      Decimal       @db.Decimal(12, 2)
+  notes       String?
+  status      PaymentStatus @default(PENDING)
+  collectedAt DateTime?
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+
+  @@map("collections")
+}
+
+model AccountLedger {
+  id            String   @id @default(uuid())
+  transactionNo String   @unique
+  type          String
+  amount        Decimal  @db.Decimal(12, 2)
+  description   String?
+  referenceId   String?
+  createdById   String
+  createdAt     DateTime @default(now())
+
+  @@map("account_ledger")
+}
